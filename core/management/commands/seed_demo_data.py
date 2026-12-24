@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from datetime import timedelta
 
@@ -18,6 +19,11 @@ from core.models import (
     Task,
     User,
 )
+
+
+# Online storage can be far away, so sample files are sent together, not one after another.
+# Kept between visits, because each thread opens its own connection to the storage.
+UPLOADERS = ThreadPoolExecutor(max_workers=6)
 
 
 class Command(BaseCommand):
@@ -48,8 +54,9 @@ class Command(BaseCommand):
             )
         )
 
-    def seed_firm(self, admin_user):
-        """Fill one firm with sample records. Also used by the public demo."""
+    def seed_firm(self, admin_user, new_firm=False):
+        """Fill one firm with sample records. The public demo passes new_firm=True, which is much faster."""
+        self.new_firm = new_firm
         firm = admin_user.firm
         clients = self.create_clients(firm)
         beneficiaries = self.create_beneficiaries(firm, clients)
@@ -60,6 +67,12 @@ class Command(BaseCommand):
         self.create_ai_analyses(firm, admin_user, documents)
         self.create_notifications(firm, admin_user, clients, documents, distributions)
         self.create_audit_logs(firm, admin_user, clients, assets, documents, distributions)
+
+    def save_rows(self, model, rows):
+        """Save (lookup, other values) pairs. A new firm has nothing to update, so one insert does it."""
+        if self.new_firm:
+            return model.objects.bulk_create([model(**{**lookup, **values}) for lookup, values in rows])
+        return [model.objects.update_or_create(**lookup, defaults=values)[0] for lookup, values in rows]
 
     def create_clients(self, firm):
         client_rows = [
@@ -100,15 +113,8 @@ class Command(BaseCommand):
                 "notes": "Estate workflow completed and closed.",
             },
         ]
-        clients = {}
-        for row in client_rows:
-            client, _ = Client.objects.update_or_create(
-                firm=firm,
-                email=row["email"],
-                defaults=row,
-            )
-            clients[client.email] = client
-        return clients
+        clients = self.save_rows(Client, [({"firm": firm, "email": row["email"]}, row) for row in client_rows])
+        return {client.email: client for client in clients}
 
     def create_beneficiaries(self, firm, clients):
         rows = [
@@ -118,23 +124,27 @@ class Command(BaseCommand):
             ("rohan.sethi@example.com", "Maya", "Sethi", "Sister"),
             ("priya.raman@example.com", "Kavya", "Raman", "Daughter"),
         ]
-        beneficiaries = {}
-        for email, first_name, last_name, relationship in rows:
-            client = clients[email]
-            beneficiary, _ = Beneficiary.objects.update_or_create(
-                firm=firm,
-                client=client,
-                first_name=first_name,
-                last_name=last_name,
-                defaults={
-                    "email": f"{first_name.lower()}.{last_name.lower()}@example.com",
-                    "phone": "+91 90000 12000",
-                    "relationship_to_client": relationship,
-                    "notes": "Identity proof on file.",
-                },
-            )
-            beneficiaries[f"{email}:{first_name}"] = beneficiary
-        return beneficiaries
+        beneficiaries = self.save_rows(
+            Beneficiary,
+            [
+                (
+                    {
+                        "firm": firm,
+                        "client": clients[email],
+                        "first_name": first_name,
+                        "last_name": last_name,
+                    },
+                    {
+                        "email": f"{first_name.lower()}.{last_name.lower()}@example.com",
+                        "phone": "+91 90000 12000",
+                        "relationship_to_client": relationship,
+                        "notes": "Identity proof on file.",
+                    },
+                )
+                for email, first_name, last_name, relationship in rows
+            ],
+        )
+        return {f"{item.client.email}:{item.first_name}": item for item in beneficiaries}
 
     def create_assets(self, firm, clients):
         rows = [
@@ -146,22 +156,22 @@ class Command(BaseCommand):
             ("rohan.sethi@example.com", "Bluechip Equity Portfolio", Asset.Category.STOCK, "Investment portfolio with nominee details.", "6400000.00"),
             ("priya.raman@example.com", "Chennai Family Home", Asset.Category.PROPERTY, "Closed estate property record.", "17500000.00"),
         ]
-        assets = {}
-        for email, title, category, description, value in rows:
-            client = clients[email]
-            asset, _ = Asset.objects.update_or_create(
-                firm=firm,
-                client=client,
-                title=title,
-                defaults={
-                    "category": category,
-                    "description": description,
-                    "estimated_value": Decimal(value),
-                    "is_active": client.status != Client.Status.CLOSED,
-                },
-            )
-            assets[title] = asset
-        return assets
+        assets = self.save_rows(
+            Asset,
+            [
+                (
+                    {"firm": firm, "client": clients[email], "title": title},
+                    {
+                        "category": category,
+                        "description": description,
+                        "estimated_value": Decimal(value),
+                        "is_active": clients[email].status != Client.Status.CLOSED,
+                    },
+                )
+                for email, title, category, description, value in rows
+            ],
+        )
+        return {asset.title: asset for asset in assets}
 
     def create_documents(self, firm, admin_user, clients, assets):
         rows = [
@@ -172,24 +182,24 @@ class Command(BaseCommand):
             ("LLP Shareholding Extract", clients["rohan.sethi@example.com"], assets["Sethi Textiles LLP Share"]),
             ("Equity Portfolio Statement", clients["rohan.sethi@example.com"], assets["Bluechip Equity Portfolio"]),
         ]
-        documents = {}
-        for title, client, asset in rows:
-            document, created = Document.objects.get_or_create(
-                firm=firm,
-                title=title,
-                defaults={
-                    "client": client,
-                    "asset": asset,
-                    "uploaded_by": admin_user,
-                },
+        existing = {} if self.new_firm else {doc.title: doc for doc in Document.objects.filter(firm=firm)}
+        documents = {
+            title: existing.get(title)
+            or Document(firm=firm, title=title, client=client, asset=asset, uploaded_by=admin_user)
+            for title, client, asset in rows
+        }
+
+        def upload(document):
+            document.file.save(
+                f"{document.title.lower().replace(' ', '-')}.pdf",
+                ContentFile(self.fake_pdf(document.title, document.client.full_name, document.asset.title)),
+                save=False,
             )
-            if created or not document.file:
-                document.file.save(
-                    f"{title.lower().replace(' ', '-')}.pdf",
-                    ContentFile(self.fake_pdf(title, client.full_name, asset.title)),
-                    save=True,
-                )
-            documents[title] = document
+
+        missing = [document for document in documents.values() if not document.file]
+        list(UPLOADERS.map(upload, missing))
+        Document.objects.bulk_create([document for document in missing if not document.pk])
+        Document.objects.bulk_update([document for document in missing if document.title in existing], ["file"])
         return documents
 
     def create_distributions(self, firm, admin_user, assets, beneficiaries):
@@ -219,7 +229,7 @@ class Command(BaseCommand):
                 AssetDistribution.ApprovalStatus.REJECTED,
             ),
         ]
-        distributions = []
+        distribution_rows = []
         for asset, beneficiary, percentage, status in rows:
             defaults = {
                 "ownership_percentage": Decimal(percentage),
@@ -233,14 +243,8 @@ class Command(BaseCommand):
                 defaults["approved_at"] = timezone.now()
             if status == AssetDistribution.ApprovalStatus.REJECTED:
                 defaults["rejection_reason"] = "Ownership proof requires clarification."
-            distribution, _ = AssetDistribution.objects.update_or_create(
-                firm=firm,
-                asset=asset,
-                beneficiary=beneficiary,
-                defaults=defaults,
-            )
-            distributions.append(distribution)
-        return distributions
+            distribution_rows.append(({"firm": firm, "asset": asset, "beneficiary": beneficiary}, defaults))
+        return self.save_rows(AssetDistribution, distribution_rows)
 
     def create_tasks(self, firm, admin_user, clients):
         rows = [
@@ -250,20 +254,24 @@ class Command(BaseCommand):
             ("Prepare LLP ownership clarification", clients["rohan.sethi@example.com"], Task.Priority.HIGH, Task.Status.PENDING, 2),
             ("Archive closed estate documents", clients["priya.raman@example.com"], Task.Priority.LOW, Task.Status.COMPLETED, -1),
         ]
-        for title, client, priority, status, due_offset in rows:
-            Task.objects.update_or_create(
-                firm=firm,
-                title=title,
-                defaults={
-                    "client": client,
-                    "description": "Check the linked papers and note anything missing.",
-                    "assigned_to": admin_user,
-                    "created_by": admin_user,
-                    "due_date": timezone.localdate() + timedelta(days=due_offset),
-                    "priority": priority,
-                    "status": status,
-                },
-            )
+        self.save_rows(
+            Task,
+            [
+                (
+                    {"firm": firm, "title": title},
+                    {
+                        "client": client,
+                        "description": "Check the linked papers and note anything missing.",
+                        "assigned_to": admin_user,
+                        "created_by": admin_user,
+                        "due_date": timezone.localdate() + timedelta(days=due_offset),
+                        "priority": priority,
+                        "status": status,
+                    },
+                )
+                for title, client, priority, status, due_offset in rows
+            ],
+        )
 
     def create_ai_analyses(self, firm, admin_user, documents):
         rows = [
@@ -271,12 +279,15 @@ class Command(BaseCommand):
             documents["Commercial Lease Certificate"],
             documents["LLP Shareholding Extract"],
         ]
+        analyses = []
         for document in rows:
-            AIDocumentAnalysis.objects.update_or_create(
-                firm=firm,
-                document=document,
-                summary=f"{document.title} appears ready for legal review with ownership and supporting proof checks.",
-                defaults={
+            analyses.append((
+                {
+                    "firm": firm,
+                    "document": document,
+                    "summary": f"{document.title} appears ready for legal review with ownership and supporting proof checks.",
+                },
+                {
                     "created_by": admin_user,
                     "mode": AIDocumentAnalysis.Mode.MOCK,
                     "important_parties": [
@@ -297,7 +308,8 @@ class Command(BaseCommand):
                     "suggested_next_action": "Assign a lawyer to verify supporting proof before approval.",
                     "raw_response": {"source": "demo_seed"},
                 },
-            )
+            ))
+        self.save_rows(AIDocumentAnalysis, analyses)
 
     def create_notifications(self, firm, admin_user, clients, documents, distributions):
         rows = [
@@ -306,17 +318,21 @@ class Command(BaseCommand):
             ("Distribution awaiting approval: Bandra Sea View Apartment", Notification.Type.APPROVAL, reverse("approvals")),
             ("Document uploaded: Commercial Lease Certificate", Notification.Type.DOCUMENT, reverse("document-preview", kwargs={"pk": documents["Commercial Lease Certificate"].pk})),
         ]
-        for message, notification_type, target_url in rows:
-            Notification.objects.update_or_create(
-                firm=firm,
-                message=message,
-                defaults={
-                    "user": None,
-                    "notification_type": notification_type,
-                    "target_url": target_url,
-                    "is_read": False,
-                },
-            )
+        self.save_rows(
+            Notification,
+            [
+                (
+                    {"firm": firm, "message": message},
+                    {
+                        "user": None,
+                        "notification_type": notification_type,
+                        "target_url": target_url,
+                        "is_read": False,
+                    },
+                )
+                for message, notification_type, target_url in rows
+            ],
+        )
 
     def create_audit_logs(self, firm, admin_user, clients, assets, documents, distributions):
         rows = [
@@ -328,18 +344,22 @@ class Command(BaseCommand):
             ("approve", "AssetDistribution", distributions[2].pk, "Approved distribution Family Insurance Policy."),
             ("reject", "AssetDistribution", distributions[3].pk, "Rejected distribution Sethi Textiles LLP Share."),
         ]
-        for action, target_model, target_id, description in rows:
-            AuditLog.objects.update_or_create(
-                firm=firm,
-                action=action,
-                target_model=target_model,
-                target_id=target_id,
-                description=description,
-                defaults={
-                    "actor": admin_user,
-                    "metadata": {"demo_seed": True},
-                },
-            )
+        self.save_rows(
+            AuditLog,
+            [
+                (
+                    {
+                        "firm": firm,
+                        "action": action,
+                        "target_model": target_model,
+                        "target_id": target_id,
+                        "description": description,
+                    },
+                    {"actor": admin_user, "metadata": {"demo_seed": True}},
+                )
+                for action, target_model, target_id, description in rows
+            ],
+        )
 
     def fake_pdf(self, title, client_name, asset_title):
         """Build a small, valid one-page PDF so the browser preview has something to show."""

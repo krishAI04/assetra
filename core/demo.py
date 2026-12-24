@@ -64,14 +64,17 @@ def create_demo_user():
 
         admin = add_user("anita", "Anita", "Rao", User.Role.ADMIN)
         team = [add_user(*row) for row in TEAM]
-        SeedCommand().seed_firm(admin)
+        SeedCommand().seed_firm(admin, new_firm=True)
 
-        for index, client in enumerate(Client.objects.filter(firm=firm)):
-            ClientAssignment.objects.create(firm=firm, client=client, lawyer=team[index % 2], assigned_by=admin)
+        ClientAssignment.objects.bulk_create(
+            ClientAssignment(firm=firm, client=client, lawyer=team[index % 2], assigned_by=admin)
+            for index, client in enumerate(Client.objects.filter(firm=firm))
+        )
 
         # Spread the history over a few months so the activity chart has a shape.
         logs = list(AuditLog.objects.filter(firm=firm).order_by("pk"))
         for log, days in zip(logs, (118, 96, 90, 64, 35, 31, 6)):
-            AuditLog.objects.filter(pk=log.pk).update(created_at=timezone.now() - timedelta(days=days))
+            log.created_at = timezone.now() - timedelta(days=days)
+        AuditLog.objects.bulk_update(logs, ["created_at"])
 
     return admin

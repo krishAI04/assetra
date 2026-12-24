@@ -1,12 +1,16 @@
 import tempfile
 from datetime import timedelta
+from io import StringIO
 
+from django.core.management import call_command
+from django.db import connection
 from django.test import SimpleTestCase, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
 from .templatetags.core_extras import money
-from .models import AssetDistribution, Client, Document, Firm, User
+from .models import AssetDistribution, AuditLog, Client, Document, Firm, Task, User
 
 
 class MoneyTests(SimpleTestCase):
@@ -35,6 +39,25 @@ class DemoTests(TestCase):
         self.assertEqual(self.client.get(reverse("client-workspace", args=[client.pk])).status_code, 200)
         self.assertEqual(self.client.get(reverse("document-preview", args=[document.pk])).status_code, 200)
         self.assertTrue(b"".join(self.client.get(reverse("document-open", args=[document.pk])).streaming_content).startswith(b"%PDF"))
+
+    def test_opening_a_demo_stays_quick(self):
+        # Every query is a trip to a remote database once this is online.
+        with CaptureQueriesContext(connection) as queries:
+            user = self.open_demo()
+        self.assertLess(len(queries), 45)
+        self.assertEqual(Document.objects.filter(firm=user.firm).exclude(file="").count(), 6)
+
+    def test_seeding_a_firm_twice_adds_nothing_new(self):
+        firm = Firm.objects.create(name="Practice Firm")
+        User.objects.create(username="practice", firm=firm)
+        counts = []
+        for _ in range(2):
+            call_command("seed_demo_data", username="practice", stdout=StringIO())
+            counts.append([
+                model.objects.filter(firm=firm).count()
+                for model in (Client, Document, AssetDistribution, Task, AuditLog)
+            ])
+        self.assertEqual(counts, [[4, 6, 4, 5, 7]] * 2)
 
     def test_visitors_cannot_see_each_other(self):
         first = self.open_demo()

@@ -197,7 +197,8 @@ if os.environ.get("R2_BUCKET"):
             "access_key": os.environ["R2_ACCESS_KEY_ID"],
             "secret_key": os.environ["R2_SECRET_ACCESS_KEY"],
             "region_name": "auto",
-            "file_overwrite": False,
+            # File names are random, so there is nothing to overwrite. This saves a check per upload.
+            "file_overwrite": True,
         },
     }
 elif ON_VERCEL:
