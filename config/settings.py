@@ -13,6 +13,9 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 import os
 from pathlib import Path
 
+import dj_database_url
+from django.core.exceptions import ImproperlyConfigured
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -42,13 +45,25 @@ load_env_file()
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-#)rq&md@n2=b7u+%s4)m=abd3(0tb5u0=-*%qicbs(mwe8c8-6'
+# Vercel sets VERCEL=1. There, settings must be safe for the public: a private key and no debug pages.
+ON_VERCEL = os.environ.get("VERCEL") == "1"
+
+# The fallback key is public on GitHub, so it is never used on Vercel.
+SECRET_KEY = os.environ["DJANGO_SECRET_KEY"] if ON_VERCEL else os.environ.get(
+    "DJANGO_SECRET_KEY", 'django-insecure-#)rq&md@n2=b7u+%s4)m=abd3(0tb5u0=-*%qicbs(mwe8c8-6'
+)
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+DEBUG = not ON_VERCEL
 
-ALLOWED_HOSTS = ["assetra-cc39.onrender.com",
-                 "*"]
+# "*" is safe on Vercel, which only passes on requests for this project's own addresses.
+ALLOWED_HOSTS = ["*"]
+
+if ON_VERCEL:
+    # Vercel handles HTTPS and passes requests on over HTTP with this header.
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
 
 
 # Application definition
@@ -100,12 +115,18 @@ WSGI_APPLICATION = 'config.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
 
+# A local file by default. On Vercel, DATABASE_URL points to the Neon Postgres database.
 DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
-    }
+    'default': dj_database_url.config(
+        default=f"sqlite:///{(BASE_DIR / 'db.sqlite3').as_posix()}",
+        # Neon's pooled address shares connections between requests; these two settings suit it.
+        conn_max_age=0,
+        disable_server_side_cursors=True,
+    )
 }
+
+if ON_VERCEL and "DATABASE_URL" not in os.environ:
+    raise ImproperlyConfigured("Set DATABASE_URL on Vercel: files there are not kept.")
 
 
 # Password validation
@@ -160,6 +181,28 @@ STATIC_ROOT = BASE_DIR / 'staticfiles'
 MEDIA_URL = 'media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
+# Uploaded documents: a local folder by default, a private Cloudflare R2 bucket when R2_BUCKET is set.
+# Either way they are only opened through ProtectedDocumentView, which checks the user's firm.
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+}
+
+if os.environ.get("R2_BUCKET"):
+    STORAGES["default"] = {
+        "BACKEND": "storages.backends.s3.S3Storage",
+        "OPTIONS": {
+            "bucket_name": os.environ["R2_BUCKET"],
+            "endpoint_url": os.environ["R2_ENDPOINT_URL"],
+            "access_key": os.environ["R2_ACCESS_KEY_ID"],
+            "secret_key": os.environ["R2_SECRET_ACCESS_KEY"],
+            "region_name": "auto",
+            "file_overwrite": False,
+        },
+    }
+elif ON_VERCEL:
+    raise ImproperlyConfigured("Set the R2_* values on Vercel: files there are not kept.")
+
 LOGIN_URL = 'login'
 LOGIN_REDIRECT_URL = 'dashboard'
 LOGOUT_REDIRECT_URL = 'login'
@@ -189,7 +232,6 @@ SPECTACULAR_SETTINGS = {
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
-STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
 
 # AI demo settings
 # Default is mock mode so public visitors cannot use your paid/free API quota.

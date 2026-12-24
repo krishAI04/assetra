@@ -13,6 +13,7 @@ from .models import AuditLog, Client, ClientAssignment, Document, DocumentVersio
 
 DEMO_LIFETIME = timedelta(hours=24)
 MAX_DEMO_FIRMS = 100
+CLEAN_UP_PER_VISIT = 5
 
 TEAM = [
     ("meera", "Meera", "Rao", User.Role.LAWYER, True),
@@ -33,7 +34,8 @@ def remove_old_demos():
     demos = Firm.objects.filter(is_demo=True).order_by("-created_at")
     newest = list(demos.values_list("pk", flat=True)[: MAX_DEMO_FIRMS - 1])
     expired = demos.filter(created_at__lt=timezone.now() - DEMO_LIFETIME)
-    for firm in expired | demos.exclude(pk__in=newest):
+    # A few at a time, so one visitor never waits for a big clean-up.
+    for firm in (expired | demos.exclude(pk__in=newest))[:CLEAN_UP_PER_VISIT]:
         delete_firm(firm)
 
 
