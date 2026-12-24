@@ -3,7 +3,7 @@
 Vercel runs the app only when someone visits, Neon holds the database and Cloudflare R2 holds uploaded documents.
 
 ## 1. Neon (database)
-1. Create a free project at neon.tech. Pick the **Singapore** region, the same as `vercel.json`.
+1. Create a free project at neon.tech. Pick **AWS Europe Central 1 (Frankfurt)**, next to the `fra1` region in `vercel.json`.
 2. Copy the **pooled** connection string. It starts with `postgresql://` and ends with `sslmode=require`.
 
 ## 2. Cloudflare R2 (documents)
