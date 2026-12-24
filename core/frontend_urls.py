@@ -17,6 +17,7 @@ from .web_views import (
     ClientListView,
     ClientUpdateView,
     DashboardView,
+    DemoView,
     DocumentCommentCreateView,
     DocumentAIAnalyzeView,
     DocumentPreviewView,
@@ -36,6 +37,7 @@ from .web_views import (
 
 urlpatterns = [
     path("", HomeRedirectView.as_view(), name="home"),
+    path("demo/", DemoView.as_view(), name="demo"),
     path("login/", AssetraLoginView.as_view(), name="login"),
     path("signup/", AssetraSignupView.as_view(), name="signup"),
     path("logout/", AssetraLogoutView.as_view(), name="logout"),

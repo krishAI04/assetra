@@ -20,6 +20,8 @@ class TimeStampedModel(models.Model):
 class Firm(TimeStampedModel):
     name = models.CharField(max_length=255, unique=True)
     is_active = models.BooleanField(default=True)
+    # Sample firms made by the public demo. These are deleted after a day (see demo.py).
+    is_demo = models.BooleanField(default=False, editable=False)
 
     class Meta:
         ordering = ["name"]

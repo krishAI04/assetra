@@ -1,0 +1,7 @@
+{% if request.user.firm.is_demo %}
+    <div class="demo-bar">
+        <p>This is a demo with sample data. Click anything: only you can see it, and it's deleted after a day.</p>
+        <form method="post" action="{% url 'demo' %}">{% csrf_token %}<button type="submit">Start over</button></form>
+        <a href="https://wa.me/919039208734?text=Hi%20Krish%2C%20I%20tried%20the%20Assetra%20demo.%20I%27d%20like%20something%20similar%20for%20my%20business." target="_blank" rel="noopener">I want one like this</a>
+    </div>
+{% endif %}

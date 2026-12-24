@@ -10,6 +10,7 @@
 <body class="minimal-body {% block body_class %}{% endblock %}">
     <a class="skip-link" href="#main-content">Skip to main content</a>
     <div class="minimal-shell">
+        {% include "includes/demo_bar.html" %}
         <header class="minimal-topbar">
             <div class="minimal-topbar-inner">
                 <a class="minimal-brand" href="{% url 'dashboard' %}">
@@ -27,7 +28,7 @@
                         <span class="avatar topbar-avatar">{{ request.user.get_full_name|default:request.user.username|initials }}</span>
                         <form method="post" action="{% url 'logout' %}" class="logout-form">
                             {% csrf_token %}
-                            <button type="submit" class="logout-link">Log out</button>
+                            <button type="submit" class="logout-link">{% if request.user.firm.is_demo %}Exit demo{% else %}Log out{% endif %}</button>
                         </form>
                     </div>
                 {% endif %}

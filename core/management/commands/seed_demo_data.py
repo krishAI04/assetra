@@ -39,6 +39,18 @@ class Command(BaseCommand):
         admin_user.is_active = True
         admin_user.save(update_fields=["role", "is_active"])
 
+        self.seed_firm(admin_user)
+
+        self.stdout.write(
+            self.style.SUCCESS(
+                f"Demo data seeded for {username} in firm '{firm.name}'. "
+                "Refresh the dashboard to see the populated workspace."
+            )
+        )
+
+    def seed_firm(self, admin_user):
+        """Fill one firm with sample records. Also used by the public demo."""
+        firm = admin_user.firm
         clients = self.create_clients(firm)
         beneficiaries = self.create_beneficiaries(firm, clients)
         assets = self.create_assets(firm, clients)
@@ -48,13 +60,6 @@ class Command(BaseCommand):
         self.create_ai_analyses(firm, admin_user, documents)
         self.create_notifications(firm, admin_user, clients, documents, distributions)
         self.create_audit_logs(firm, admin_user, clients, assets, documents, distributions)
-
-        self.stdout.write(
-            self.style.SUCCESS(
-                f"Demo data seeded for {username} in firm '{firm.name}'. "
-                "Refresh the dashboard to see the populated workspace."
-            )
-        )
 
     def create_clients(self, firm):
         client_rows = [
@@ -125,7 +130,7 @@ class Command(BaseCommand):
                     "email": f"{first_name.lower()}.{last_name.lower()}@example.com",
                     "phone": "+91 90000 12000",
                     "relationship_to_client": relationship,
-                    "notes": "Demo beneficiary record for dashboard presentation.",
+                    "notes": "Identity proof on file.",
                 },
             )
             beneficiaries[f"{email}:{first_name}"] = beneficiary
@@ -251,7 +256,7 @@ class Command(BaseCommand):
                 title=title,
                 defaults={
                     "client": client,
-                    "description": "Demo task created to make the workspace presentation-ready.",
+                    "description": "Check the linked papers and note anything missing.",
                     "assigned_to": admin_user,
                     "created_by": admin_user,
                     "due_date": timezone.localdate() + timedelta(days=due_offset),
@@ -273,7 +278,7 @@ class Command(BaseCommand):
                 summary=f"{document.title} appears ready for legal review with ownership and supporting proof checks.",
                 defaults={
                     "created_by": admin_user,
-                    "mode": AIDocumentAnalysis.Mode.LIVE,
+                    "mode": AIDocumentAnalysis.Mode.MOCK,
                     "important_parties": [
                         document.client.full_name if document.client else "Client",
                         document.asset.title if document.asset else "Asset",
@@ -337,16 +342,36 @@ class Command(BaseCommand):
             )
 
     def fake_pdf(self, title, client_name, asset_title):
-        content = (
-            f"%PDF-1.4\n"
-            f"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
-            f"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n"
-            f"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
-            f"/Contents 4 0 R >> endobj\n"
-            f"4 0 obj << /Length 120 >> stream\n"
-            f"BT /F1 18 Tf 72 720 Td ({title}) Tj 0 -28 Td "
-            f"(Client: {client_name}) Tj 0 -28 Td (Asset: {asset_title}) Tj ET\n"
-            f"endstream endobj\n"
-            f"trailer << /Root 1 0 R >>\n%%EOF"
+        """Build a small, valid one-page PDF so the browser preview has something to show."""
+        lines = [
+            title,
+            "",
+            f"Client: {client_name}",
+            f"Asset: {asset_title}",
+            f"Date: {timezone.localdate():%d %B %Y}",
+            "",
+            "This sample paper records the ownership details of the asset named above.",
+            "It is signed by the client and two witnesses.",
+            "",
+            "Sample document. Not a legal record.",
+        ]
+        text = "\n".join(
+            "({}) Tj T*".format(line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)"))
+            for line in lines
         )
-        return content.encode("utf-8")
+        stream = f"BT /F1 13 Tf 22 TL 64 740 Td\n{text}\nET"
+        objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            "/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+            f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        ]
+        pdf, offsets = "%PDF-1.4\n", ""
+        for number, body in enumerate(objects, start=1):
+            offsets += f"{len(pdf):010d} 00000 n \n"
+            pdf += f"{number} 0 obj\n{body}\nendobj\n"
+        start = len(pdf)
+        pdf += f"xref\n0 6\n0000000000 65535 f \n{offsets}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{start}\n%%EOF"
+        return pdf.encode("ascii", "replace")

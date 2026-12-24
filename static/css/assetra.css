@@ -3615,3 +3615,17 @@ input[type="checkbox"] {
     min-height: 260px;
     object-fit: cover;
 }
+
+/* Bar shown across the top of the public demo */
+.demo-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; padding: 8px 24px; background: var(--sidebar); color: #fff; font-size: 14px; }
+.demo-bar p { margin: 0 auto 0 0; }
+.demo-bar form { margin: 0; }
+.demo-bar button, .demo-bar a { display: inline-flex; align-items: center; min-height: 36px; padding: 0; border: 0; background: none; color: #fff; font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
+
+/* On phones the menu is one row you can swipe, so each page starts near the top of the screen */
+@media (max-width: 880px) {
+    .sidebar { padding: 8px 12px; border-radius: 0; }
+    .sidebar-brand, .sidebar-profile { display: none; }
+    .sidebar-nav { display: flex; gap: 6px; overflow-x: auto; }
+    .sidebar-nav a { flex: none; white-space: nowrap; }
+}

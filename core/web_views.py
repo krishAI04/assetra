@@ -43,6 +43,7 @@ from .models import (
     User,
 )
 from .ai_tools import analyze_document
+from .demo import create_demo_user
 from .views import create_audit_log
 
 
@@ -88,6 +89,12 @@ class AssetraLogoutView(LogoutView):
     """Log the current user out and send them back to login."""
 
     next_page = reverse_lazy("login")
+
+    def post(self, request, *args, **kwargs):
+        firm = getattr(request.user, "firm", None)
+        if firm and firm.is_demo:
+            self.next_page = reverse_lazy("home")
+        return super().post(request, *args, **kwargs)
 
 
 class FrontendBaseMixin(LoginRequiredMixin):
@@ -143,7 +150,8 @@ class FrontendBaseMixin(LoginRequiredMixin):
         """Add values that almost every page needs."""
         notifications = self.firm_notifications()
         return {
-            "firm_name": self.request.user.firm.name if self.request.user.firm else "Assetra",
+            # Demo firms carry a unique "(demo 1a2b)" ending; there is no need to show it.
+            "firm_name": self.request.user.firm.name.split(" (demo ")[0] if self.request.user.firm else "Assetra",
             "topbar_notifications": notifications[:5],
             "topbar_unread_notifications": notifications.filter(is_read=False).count(),
             "global_search_query": self.request.GET.get("q", ""),
@@ -208,6 +216,25 @@ class HomeRedirectView(View):
         if request.user.is_authenticated:
             return redirect("dashboard")
         return render(request, self.template_name)
+
+
+class DemoView(View):
+    """Open a private sample firm without signing in. Signed-in firms are left alone."""
+
+    def dispatch(self, request, *args, **kwargs):
+        user = request.user
+        if user.is_authenticated and not (user.firm and user.firm.is_demo):
+            return redirect("dashboard")
+        return super().dispatch(request, *args, **kwargs)
+
+    def get(self, request):
+        if request.user.is_authenticated:
+            return redirect("dashboard")
+        return render(request, "frontend/demo.html")
+
+    def post(self, request):
+        login(request, create_demo_user())
+        return redirect("dashboard")
 
 
 class DashboardView(FrontendBaseMixin, View):
@@ -1050,7 +1077,8 @@ class DocumentAIAnalyzeView(FrontendBaseMixin, View):
 
     def live_ai_allowed(self):
         live_mode_enabled = getattr(settings, "ASSETRA_AI_MODE", "mock") == "live"
-        if not live_mode_enabled:
+        # Demo visitors never spend the live AI quota.
+        if not live_mode_enabled or self.get_firm().is_demo:
             return False
 
         today = timezone.localdate()

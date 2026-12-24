@@ -13,9 +13,14 @@ def initials(value):
 
 @register.filter
 def money(value):
-    if value in (None, ""):
-        return "$0.00"
-    return f"${Decimal(value):,.2f}"
+    """Rupees with Indian grouping: 28500000 -> ₹2,85,00,000"""
+    rupees = str(abs(round(Decimal(value or 0))))
+    head, tail = rupees[:-3], rupees[-3:]
+    groups = [tail]
+    while head:
+        groups.insert(0, head[-2:])
+        head = head[:-2]
+    return f"{'-' if Decimal(value or 0) < 0 else ''}₹{','.join(groups)}"
 
 
 @register.filter
